@@ -1,3 +1,4 @@
+
 from fastapi import APIRouter, HTTPException
 import re
 
@@ -33,7 +34,10 @@ def interpret_client_answer(answer: str) -> str:
     if not normalized:
         return "unclear"
 
-    # Explicit negative phrases
+    # --------------------------------
+    # 1. EXPLICIT NEGATIVE RESPONSES
+    # --------------------------------
+
     no_phrases = [
         "not required",
         "not needed",
@@ -57,7 +61,19 @@ def interpret_client_answer(answer: str) -> str:
         "not at all"
     ]
 
-    # Explicit positive phrases
+    for phrase in no_phrases:
+
+        if (
+            normalized == phrase
+            or normalized.startswith(phrase + " ")
+            or normalized.startswith(phrase + ",")
+        ):
+            return "no"
+
+    # --------------------------------
+    # 2. EXPLICIT POSITIVE RESPONSES
+    # --------------------------------
+
     yes_phrases = [
         "yes",
         "yeah",
@@ -82,30 +98,19 @@ def interpret_client_answer(answer: str) -> str:
         "implement it"
     ]
 
-    # Check negative responses first.
-    # This prevents "not required" from being interpreted
-    # as a positive response because it contains "required".
-
-    for phrase in no_phrases:
-
-        if normalized == phrase or normalized.startswith(
-            phrase + " "
-        ) or normalized.startswith(phrase + ","):
-
-            return "no"
-
-    # Check positive responses.
-
     for phrase in yes_phrases:
 
-        if normalized == phrase or normalized.startswith(
-            phrase + " "
-        ) or normalized.startswith(phrase + ","):
-
+        if (
+            normalized == phrase
+            or normalized.startswith(phrase + " ")
+            or normalized.startswith(phrase + ",")
+        ):
             return "yes"
 
-    # Handle direct statements such as:
-    # "Authentication is required."
+    # --------------------------------
+    # 3. POSITIVE SELECTIONS / CHOICES
+    # --------------------------------
+
     positive_patterns = [
         r"\bis required\b",
         r"\bwe require\b",
@@ -113,7 +118,17 @@ def interpret_client_answer(answer: str) -> str:
         r"\bwe want\b",
         r"\bmust be included\b",
         r"\bshould be included\b",
-        r"\bplease add\b"
+        r"\bplease add\b",
+        r"\bplease use\b",
+        r"\buse\s+\w+",
+        r"\bintegrate\s+\w+",
+        r"\bchoose\s+\w+",
+        r"\bselect\s+\w+",
+        r"\bgo with\s+\w+",
+        r"\bimplement\s+\w+",
+        r"\bwe prefer\s+\w+",
+        r"\bwe have selected\s+\w+",
+        r"\bwe will use\s+\w+"
     ]
 
     for pattern in positive_patterns:
@@ -121,7 +136,10 @@ def interpret_client_answer(answer: str) -> str:
         if re.search(pattern, normalized):
             return "yes"
 
-    # Handle direct rejection statements.
+    # --------------------------------
+    # 4. NEGATIVE STATEMENTS
+    # --------------------------------
+
     negative_patterns = [
         r"\bis not required\b",
         r"\bisn't required\b",
@@ -133,7 +151,10 @@ def interpret_client_answer(answer: str) -> str:
         r"\bwe don't need\b",
         r"\bwe do not need\b",
         r"\bwe don't want\b",
-        r"\bwe do not want\b"
+        r"\bwe do not want\b",
+        r"\bwe have decided not to\b",
+        r"\bwe will not use\b",
+        r"\bwe won't use\b"
     ]
 
     for pattern in negative_patterns:
@@ -164,9 +185,20 @@ def answer_question(request: AnswerRequest):
         )
 
     # 2. Retrieve project brief
-    document = get_brief(request.brief_id)
+    try:
+        document = get_brief(request.brief_id)
+
+    except Exception as e:
+
+        print("DATABASE RETRIEVAL ERROR:", repr(e))
+
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to retrieve project brief."
+        )
 
     if document is None:
+
         raise HTTPException(
             status_code=404,
             detail="Project brief not found."
@@ -176,19 +208,24 @@ def answer_question(request: AnswerRequest):
     brief_data = {
         key: value
         for key, value in document.items()
-        if key != "_id"
+        if key not in ["_id", "created_at"]
     }
 
+    # 4. Validate stored project brief
     try:
+
         brief = ProjectBrief.model_validate(brief_data)
 
-    except Exception:
+    except Exception as e:
+
+        print("BRIEF VALIDATION ERROR:", repr(e))
+
         raise HTTPException(
             status_code=500,
             detail="Stored project brief has an invalid structure."
         )
 
-    # 4. Find clarification question
+    # 5. Find clarification question
     question = next(
         (
             q for q in brief.questions
@@ -198,12 +235,13 @@ def answer_question(request: AnswerRequest):
     )
 
     if question is None:
+
         raise HTTPException(
             status_code=404,
             detail="Question not found."
         )
 
-    # 5. Find linked requirement
+    # 6. Find linked requirement
     requirement = next(
         (
             r for r in brief.requirements
@@ -213,22 +251,23 @@ def answer_question(request: AnswerRequest):
     )
 
     if requirement is None:
+
         raise HTTPException(
             status_code=500,
             detail="Linked requirement not found."
         )
 
-    # 6. Interpret the LATEST client answer
+    # 7. Interpret latest answer
     interpretation = interpret_client_answer(answer_text)
 
-    # 7. Update question.
-    # Previous answers are replaced with the latest answer.
-    # Repeated submissions are intentionally allowed.
+    # 8. Update question
+    # Repeated answers are allowed.
+    # Latest answer replaces the previous answer.
 
     question.answered = True
     question.answer_text = answer_text
 
-    # 8. Update requirement status
+    # 9. Update requirement status
 
     if interpretation == "yes":
 
@@ -240,6 +279,8 @@ def answer_question(request: AnswerRequest):
             f"Latest client response: {answer_text}"
         )
 
+        message = "Requirement confirmed successfully."
+
     elif interpretation == "no":
 
         requirement.status = "rejected"
@@ -249,6 +290,8 @@ def answer_question(request: AnswerRequest):
             "Client explicitly rejected this requirement. "
             f"Latest client response: {answer_text}"
         )
+
+        message = "Requirement rejected successfully."
 
     else:
 
@@ -262,14 +305,29 @@ def answer_question(request: AnswerRequest):
             f"Latest client response: {answer_text}"
         )
 
-    # 9. Save updated brief in MongoDB
+        message = (
+            "Answer saved. Further clarification is required."
+        )
+
+    # 10. Save updated brief in MongoDB
 
     updated_data = brief.model_dump()
 
-    success = update_brief(
-        request.brief_id,
-        updated_data
-    )
+    try:
+
+        success = update_brief(
+            request.brief_id,
+            updated_data
+        )
+
+    except Exception as e:
+
+        print("DATABASE UPDATE ERROR:", repr(e))
+
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to save the updated answer."
+        )
 
     if not success:
 
@@ -278,15 +336,9 @@ def answer_question(request: AnswerRequest):
             detail="Failed to update project brief."
         )
 
-    # 10. Return updated requirement
-
-    status_message = {
-        "yes": "Requirement confirmed successfully.",
-        "no": "Requirement rejected successfully.",
-        "unclear": "Answer saved. Further clarification is required."
-    }
+    # 11. Return updated requirement
 
     return AnswerResponse(
-        message=status_message[interpretation],
+        message=message,
         updated_requirement=requirement
     )
