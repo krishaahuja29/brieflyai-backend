@@ -1,4 +1,3 @@
-
 from fastapi import APIRouter, HTTPException
 import re
 
@@ -25,142 +24,108 @@ def interpret_client_answer(answer: str) -> str:
     Returns:
         yes     -> Requirement confirmed.
         no      -> Requirement rejected.
-        unclear -> More clarification required.
+        unclear -> Further clarification required.
     """
 
-    normalized = answer.strip().lower()
-    normalized = re.sub(r"\s+", " ", normalized)
+    text = answer.strip().lower()
 
-    if not normalized:
+    # Normalize curly apostrophes
+    text = text.replace("’", "'").replace("‘", "'")
+
+    # Normalize whitespace
+    text = re.sub(r"\s+", " ", text)
+
+    if not text:
         return "unclear"
 
     # --------------------------------
-    # 1. EXPLICIT NEGATIVE RESPONSES
+    # 1. UNCERTAIN RESPONSES
     # --------------------------------
 
-    no_phrases = [
-        "not required",
-        "not needed",
-        "don't need",
-        "do not need",
-        "dont need",
-        "don't want",
-        "do not want",
-        "dont want",
-        "don't require",
-        "do not require",
-        "not necessary",
-        "exclude it",
-        "skip it",
-        "we won't",
-        "we will not",
-        "no, we don't",
-        "no, we do not",
-        "no",
-        "nope",
-        "not at all"
+    uncertain_patterns = [
+        r"\bnot sure\b",
+        r"\bmaybe\b",
+        r"\bperhaps\b",
+        r"\bhaven't decided\b",
+        r"\bhave not decided\b",
+        r"\bnot decided\b",
+        r"\buncertain\b",
+        r"\bwe will decide later\b",
+        r"\bwe'll decide later\b"
     ]
 
-    for phrase in no_phrases:
-
-        if (
-            normalized == phrase
-            or normalized.startswith(phrase + " ")
-            or normalized.startswith(phrase + ",")
-        ):
-            return "no"
+    if any(re.search(p, text) for p in uncertain_patterns):
+        return "unclear"
 
     # --------------------------------
-    # 2. EXPLICIT POSITIVE RESPONSES
-    # --------------------------------
-
-    yes_phrases = [
-        "yes",
-        "yeah",
-        "yep",
-        "sure",
-        "correct",
-        "absolutely",
-        "definitely",
-        "we do",
-        "we want",
-        "we need",
-        "we require",
-        "we would like",
-        "please include",
-        "include it",
-        "it is required",
-        "required",
-        "go ahead",
-        "must have",
-        "should include",
-        "support it",
-        "implement it"
-    ]
-
-    for phrase in yes_phrases:
-
-        if (
-            normalized == phrase
-            or normalized.startswith(phrase + " ")
-            or normalized.startswith(phrase + ",")
-        ):
-            return "yes"
-
-    # --------------------------------
-    # 3. POSITIVE SELECTIONS / CHOICES
-    # --------------------------------
-
-    positive_patterns = [
-        r"\bis required\b",
-        r"\bwe require\b",
-        r"\bwe need\b",
-        r"\bwe want\b",
-        r"\bmust be included\b",
-        r"\bshould be included\b",
-        r"\bplease add\b",
-        r"\bplease use\b",
-        r"\buse\s+\w+",
-        r"\bintegrate\s+\w+",
-        r"\bchoose\s+\w+",
-        r"\bselect\s+\w+",
-        r"\bgo with\s+\w+",
-        r"\bimplement\s+\w+",
-        r"\bwe prefer\s+\w+",
-        r"\bwe have selected\s+\w+",
-        r"\bwe will use\s+\w+"
-    ]
-
-    for pattern in positive_patterns:
-
-        if re.search(pattern, normalized):
-            return "yes"
-
-    # --------------------------------
-    # 4. NEGATIVE STATEMENTS
+    # 2. NEGATIVE RESPONSES
     # --------------------------------
 
     negative_patterns = [
-        r"\bis not required\b",
-        r"\bisn't required\b",
-        r"\bis not needed\b",
-        r"\bisn't needed\b",
+        r"^\s*(no|nope|nah)\b",
+        r"\bnot required\b",
+        r"\bnot needed\b",
         r"\bnot necessary\b",
+        r"\bdo not need\b",
+        r"\bdon't need\b",
+        r"\bdo not want\b",
+        r"\bdon't want\b",
+        r"\bdo not require\b",
+        r"\bdon't require\b",
+        r"\bwill not use\b",
+        r"\bwon't use\b",
+        r"\bdo not use\b",
+        r"\bdon't use\b",
         r"\bshould not be included\b",
         r"\bshouldn't be included\b",
-        r"\bwe don't need\b",
-        r"\bwe do not need\b",
-        r"\bwe don't want\b",
-        r"\bwe do not want\b",
-        r"\bwe have decided not to\b",
-        r"\bwe will not use\b",
-        r"\bwe won't use\b"
+        r"\bexclude\b",
+        r"\bskip\b",
+        r"\bwithout online payments\b",
+        r"\bno online payments\b",
+        r"\bnot at all\b"
     ]
 
-    for pattern in negative_patterns:
+    if any(re.search(p, text) for p in negative_patterns):
+        return "no"
 
-        if re.search(pattern, normalized):
-            return "no"
+    # --------------------------------
+    # 3. POSITIVE RESPONSES
+    # --------------------------------
+
+    positive_patterns = [
+        r"^\s*(yes|yeah|yep|sure|correct|absolutely|definitely)\b",
+        r"\bwe need\b",
+        r"\bwe want\b",
+        r"\bwe require\b",
+        r"\bwe would like\b",
+        r"\bplease include\b",
+        r"\binclude it\b",
+        r"\bit is required\b",
+        r"\bmust have\b",
+        r"\bshould include\b",
+        r"\bgo ahead\b",
+        r"\bplease add\b",
+        r"\bimplement it\b"
+    ]
+
+    if any(re.search(p, text) for p in positive_patterns):
+        return "yes"
+
+    # --------------------------------
+    # 4. POSITIVE SELECTIONS / CHOICES
+    # --------------------------------
+
+    selection_patterns = [
+        r"\b(?:use|choose|select|integrate|prefer|implement)\s+[a-z0-9]",
+        r"\bgo with\s+[a-z0-9]",
+        r"\bwe have selected\s+[a-z0-9]",
+        r"\bwe will use\s+[a-z0-9]",
+        r"\b[a-z0-9]+\s+instead of\s+[a-z0-9]+",
+        r"\bwe prefer\s+[a-z0-9]"
+    ]
+
+    if any(re.search(p, text) for p in selection_patterns):
+        return "yes"
 
     return "unclear"
 
@@ -176,6 +141,7 @@ def interpret_client_answer(answer: str) -> str:
 def answer_question(request: AnswerRequest):
 
     # 1. Validate answer
+
     answer_text = request.answer.strip()
 
     if not answer_text:
@@ -185,11 +151,11 @@ def answer_question(request: AnswerRequest):
         )
 
     # 2. Retrieve project brief
+
     try:
         document = get_brief(request.brief_id)
 
     except Exception as e:
-
         print("DATABASE RETRIEVAL ERROR:", repr(e))
 
         raise HTTPException(
@@ -198,13 +164,13 @@ def answer_question(request: AnswerRequest):
         )
 
     if document is None:
-
         raise HTTPException(
             status_code=404,
             detail="Project brief not found."
         )
 
-    # 3. Remove MongoDB internal ID
+    # 3. Remove MongoDB internal fields
+
     brief_data = {
         key: value
         for key, value in document.items()
@@ -212,12 +178,11 @@ def answer_question(request: AnswerRequest):
     }
 
     # 4. Validate stored project brief
-    try:
 
+    try:
         brief = ProjectBrief.model_validate(brief_data)
 
     except Exception as e:
-
         print("BRIEF VALIDATION ERROR:", repr(e))
 
         raise HTTPException(
@@ -226,6 +191,7 @@ def answer_question(request: AnswerRequest):
         )
 
     # 5. Find clarification question
+
     question = next(
         (
             q for q in brief.questions
@@ -235,13 +201,13 @@ def answer_question(request: AnswerRequest):
     )
 
     if question is None:
-
         raise HTTPException(
             status_code=404,
             detail="Question not found."
         )
 
     # 6. Find linked requirement
+
     requirement = next(
         (
             r for r in brief.requirements
@@ -251,28 +217,30 @@ def answer_question(request: AnswerRequest):
     )
 
     if requirement is None:
-
         raise HTTPException(
             status_code=500,
             detail="Linked requirement not found."
         )
 
     # 7. Interpret latest answer
+
     interpretation = interpret_client_answer(answer_text)
 
-    # 8. Update question
+    # 8. Update clarification question
+
     # Repeated answers are allowed.
-    # Latest answer replaces the previous answer.
+    # Latest answer replaces previous answer.
 
     question.answered = True
     question.answer_text = answer_text
 
-    # 9. Update requirement status
+    # 9. Update linked requirement
+
+    requirement.evidence = None
 
     if interpretation == "yes":
 
         requirement.status = "confirmed"
-        requirement.evidence = None
 
         requirement.reason = (
             "Client explicitly confirmed this requirement. "
@@ -284,7 +252,6 @@ def answer_question(request: AnswerRequest):
     elif interpretation == "no":
 
         requirement.status = "rejected"
-        requirement.evidence = None
 
         requirement.reason = (
             "Client explicitly rejected this requirement. "
@@ -296,12 +263,11 @@ def answer_question(request: AnswerRequest):
     else:
 
         requirement.status = "needs_confirmation"
-        requirement.evidence = None
 
         requirement.reason = (
             "Client provided an answer, but its meaning "
-            "is not sufficiently clear to confirm or reject "
-            "the requirement. Further clarification is needed. "
+            "is not sufficiently clear. Further clarification "
+            "is required. "
             f"Latest client response: {answer_text}"
         )
 
@@ -314,14 +280,12 @@ def answer_question(request: AnswerRequest):
     updated_data = brief.model_dump()
 
     try:
-
         success = update_brief(
             request.brief_id,
             updated_data
         )
 
     except Exception as e:
-
         print("DATABASE UPDATE ERROR:", repr(e))
 
         raise HTTPException(
@@ -330,7 +294,6 @@ def answer_question(request: AnswerRequest):
         )
 
     if not success:
-
         raise HTTPException(
             status_code=500,
             detail="Failed to update project brief."
